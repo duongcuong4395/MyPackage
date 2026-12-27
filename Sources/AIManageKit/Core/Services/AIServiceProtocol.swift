@@ -14,6 +14,15 @@ public protocol AIServiceProtocol: Sendable {
     nonisolated func sendStreamingRequest(_ request: AIRequest, apiKey: String) -> AsyncThrowingStream<String, Error>
     func validateAPIKey(_ key: String) async throws -> Bool
     func countTokens(_ prompt: String, apiKey: String) async throws -> Int
+    func listModels(apiKey: String) async throws -> [AIModelType]
+}
+
+@available(iOS 13.0, *)
+public extension AIServiceProtocol {
+    /// Services that cannot list models offer the predefined ones
+    func listModels(apiKey: String) async throws -> [AIModelType] {
+        AIModelType.allPredefined
+    }
 }
 
 // MARK: - Request Context (for cancellation)

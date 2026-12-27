@@ -558,6 +558,7 @@ public struct AIModelSectionView: View {
     @State private var showAddSheet: Bool = false
 
     private var selectedIdentifier: String { aiManager.configuration.model.identifier }
+    private var knownModels: [AIModelType] { aiManager.selectableModels + customModels }
 
     public init() {}
     
@@ -565,13 +566,27 @@ public struct AIModelSectionView: View {
         AISectionCard(title: "AI Model", systemImage: "cpu.fill") {
             VStack(spacing: 0) {
 
-                modelGroupHeader("Predefined")
-                ForEach(AIModelType.allPredefined, id: \.identifier) { model in
+                // The model in use may be gone from the provider's list
+                if !knownModels.contains(where: { $0.identifier == selectedIdentifier }) {
+                    modelGroupHeader("Current")
+                    modelRow(aiManager.configuration.model, isDeletable: false)
+                }
+
+                HStack {
+                    modelGroupHeader("Available")
+                    if aiManager.isLoadingModels { ProgressView() }
+                }
+                ForEach(aiManager.selectableModels, id: \.identifier) { model in
                     modelRow(model, isDeletable: false)
-                    if model.identifier != lastOf(AIModelType.allPredefined) || !customModels.isEmpty {
+                    if model.identifier != lastOf(aiManager.selectableModels) || !customModels.isEmpty {
                         Divider().padding(.leading, 36)
                     }
                 }
+
+                AIModelListStatusView(aiManager: aiManager)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if !customModels.isEmpty {
                     modelGroupHeader("Custom")
@@ -602,9 +617,17 @@ public struct AIModelSectionView: View {
                 }
             }
         }
+        .task(id: aiManager.keyStatus) {
+            guard aiManager.keyStatus == .valid else { return }
+            await aiManager.refreshAvailableModels()
+        }
         .sheet(isPresented: $showAddSheet) {
             AddCustomModelSheet { newModel in
-                guard !customModels.contains(where: { $0.identifier == newModel.identifier }) else { return }
+                // Identifier already listed: select that entry instead of adding a duplicate row
+                if let existing = knownModels.first(where: { $0.identifier == newModel.identifier }) {
+                    selectModel(existing)
+                    return
+                }
                 customModels.append(newModel)
                 AIModelType.saveCustom(customModels)
                 selectModel(newModel)
@@ -841,27 +864,6 @@ public extension AIKeyStatus {
         case .validating:    return "Validating…"
         case .notConfigured: return "Not configured"
         }
-    }
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// MARK: - Custom Model Persistence
-// ═════════════════════════════════════════════════════════════════════════════
-
-// Shared by AIModelSectionView and AIModelPickerView
-extension AIModelType {
-    static let customModelsKey = "ai_custom_models_v1"
-
-    static func loadCustom() -> [AIModelType] {
-        guard let data = UserDefaults.standard.data(forKey: customModelsKey),
-              let models = try? JSONDecoder().decode([AIModelType].self, from: data)
-        else { return [] }
-        return models
-    }
-
-    static func saveCustom(_ models: [AIModelType]) {
-        guard let data = try? JSONEncoder().encode(models) else { return }
-        UserDefaults.standard.set(data, forKey: customModelsKey)
     }
 }
 

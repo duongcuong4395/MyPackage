@@ -140,6 +140,11 @@ public actor GeminiAIService: AIServiceProtocol {
         return response.totalTokens
     }
     
+    // MARK: - List Models
+    public func listModels(apiKey: String) async throws -> [AIModelType] {
+        try await GeminiModelsAPI().fetchTextModels(apiKey: apiKey)
+    }
+    
     // MARK: - Private Helpers
     private func createModel(apiKey: String, config: AIConfiguration) -> GenerativeModel {
         GenerativeModel(

@@ -23,12 +23,29 @@ public struct AIModelPickerView: View {
     
     public var body: some View {
         List {
+            // The model in use may be gone from the provider's list
+            if !knownModels.contains(where: { $0.identifier == selectedModel.identifier }) {
+                Section {
+                    modelRow(for: selectedModel)
+                } header: {
+                    Text("Current Model")
+                }
+            }
+            
             Section {
-                ForEach(AIModelType.allPredefined, id: \.identifier) { model in
+                ForEach(aiManager.selectableModels, id: \.identifier) { model in
                     modelRow(for: model)
                 }
             } header: {
-                Text("Predefined Models")
+                HStack {
+                    Text("Available Models")
+                    if aiManager.isLoadingModels {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            } footer: {
+                AIModelListStatusView(aiManager: aiManager)
             }
             
             if !customModels.isEmpty {
@@ -52,11 +69,23 @@ public struct AIModelPickerView: View {
         .onAppear {
             customModels = AIModelType.loadCustom()
         }
+        .task(id: aiManager.keyStatus) {
+            guard aiManager.keyStatus == .valid else { return }
+            await aiManager.refreshAvailableModels()
+        }
+        .refreshable {
+            guard aiManager.keyStatus == .valid else { return }
+            await aiManager.refreshAvailableModels()
+        }
         .sheet(isPresented: $showAddCustomModel) {
             AddCustomModelView { newModel in
                 addCustomModel(newModel)
             }
         }
+    }
+    
+    private var knownModels: [AIModelType] {
+        aiManager.selectableModels + customModels
     }
     
     private func modelRow(for model: AIModelType) -> some View {
@@ -96,7 +125,6 @@ public struct AIModelPickerView: View {
     
     private func addCustomModel(_ model: AIModelType) {
         // Identifier already listed: select that entry instead of adding a duplicate row
-        let knownModels = AIModelType.allPredefined + customModels
         if let existing = knownModels.first(where: { $0.identifier == model.identifier }) {
             selectModel(existing)
             return
@@ -115,6 +143,29 @@ public struct AIModelPickerView: View {
         // The model in use was deleted: fall back to the default, same as AIModelSectionView
         if deletedIdentifiers.contains(selectedModel.identifier) {
             selectModel(.gemini25FlashLite)
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+// MARK: - Model List Status
+/// Tells why the provider's list is missing or could not be refreshed. Empty when all is well.
+struct AIModelListStatusView: View {
+    let aiManager: AIManager
+    
+    var body: some View {
+        if aiManager.keyStatus == .notConfigured {
+            Text("Add an API key to load the models available to you.")
+        } else if let error = aiManager.modelListError {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(error.localizedDescription)
+                    .foregroundStyle(.red)
+                Button("Try Again") {
+                    Task { await aiManager.refreshAvailableModels() }
+                }
+                .disabled(aiManager.isLoadingModels)
+            }
+            .font(.footnote)
         }
     }
 }
@@ -206,7 +257,7 @@ public struct AIModelPickerCompact: View {
     
     public var body: some View {
         Menu {
-            ForEach(AIModelType.allPredefined, id: \.identifier) { model in
+            ForEach(aiManager.selectableModels, id: \.identifier) { model in
                 Button(action: { selectModel(model) }) {
                     HStack {
                         Text(model.displayName)
@@ -226,6 +277,10 @@ public struct AIModelPickerCompact: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
+        }
+        .task(id: aiManager.keyStatus) {
+            guard aiManager.keyStatus == .valid else { return }
+            await aiManager.refreshAvailableModels()
         }
     }
     

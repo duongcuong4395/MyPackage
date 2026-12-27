@@ -27,6 +27,11 @@ public final class AIManager: @unchecked Sendable {
     public private(set) var isLoading = false
     public private(set) var lastError: AIError?
     
+    /// Models the current key can use, as last reported by the provider
+    public private(set) var availableModels: [AIModelType] = AIModelType.loadAvailable()
+    public private(set) var isLoadingModels = false
+    public private(set) var modelListError: AIError?
+    
     // MARK: - Initialization
     public init(
         storage: AIStorageProtocol,
@@ -69,6 +74,35 @@ public final class AIManager: @unchecked Sendable {
     public func switchModel(_ model: AIModelType) {
         let newConfig = configuration.with(model: model)
         updateConfiguration(newConfig)
+    }
+    
+    // MARK: - Model List
+    /// Models to offer in a picker: the provider's list, or the predefined ones until it is loaded
+    public var selectableModels: [AIModelType] {
+        keyStatus == .notConfigured || availableModels.isEmpty
+            ? AIModelType.allPredefined
+            : availableModels
+    }
+    
+    /// Reloads `availableModels`. On failure the previous list is kept and `modelListError` is set.
+    @MainActor
+    public func refreshAvailableModels() async {
+        guard !isLoadingModels else { return }
+        isLoadingModels = true
+        modelListError = nil
+        defer { isLoadingModels = false }
+        
+        do {
+            let models = try await service.listModels(apiKey: getAPIKey())
+            guard !models.isEmpty else { return }
+            availableModels = models
+            AIModelType.saveAvailable(models)
+        } catch {
+            let aiError = error as? AIError ?? AIError.unknown(error.localizedDescription)
+            // Leaving the screen cancels the request, which is not worth reporting
+            if case .cancelled = aiError { return }
+            modelListError = aiError
+        }
     }
     
     // MARK: - Key Management
