@@ -848,7 +848,8 @@ public extension AIKeyStatus {
 // MARK: - Custom Model Persistence
 // ═════════════════════════════════════════════════════════════════════════════
 
-private extension AIModelType {
+// Shared by AIModelSectionView and AIModelPickerView
+extension AIModelType {
     static let customModelsKey = "ai_custom_models_v1"
 
     static func loadCustom() -> [AIModelType] {

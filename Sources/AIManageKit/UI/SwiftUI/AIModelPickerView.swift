@@ -49,10 +49,12 @@ public struct AIModelPickerView: View {
             }
         }
         .navigationTitle("Select Model")
+        .onAppear {
+            customModels = AIModelType.loadCustom()
+        }
         .sheet(isPresented: $showAddCustomModel) {
             AddCustomModelView { newModel in
-                customModels.append(newModel)
-                selectModel(newModel)
+                addCustomModel(newModel)
             }
         }
     }
@@ -92,8 +94,28 @@ public struct AIModelPickerView: View {
         aiManager.switchModel(model)
     }
     
+    private func addCustomModel(_ model: AIModelType) {
+        // Identifier already listed: select that entry instead of adding a duplicate row
+        let knownModels = AIModelType.allPredefined + customModels
+        if let existing = knownModels.first(where: { $0.identifier == model.identifier }) {
+            selectModel(existing)
+            return
+        }
+        
+        customModels.append(model)
+        AIModelType.saveCustom(customModels)
+        selectModel(model)
+    }
+    
     private func deleteCustomModels(at offsets: IndexSet) {
+        let deletedIdentifiers = offsets.map { customModels[$0].identifier }
         customModels.remove(atOffsets: offsets)
+        AIModelType.saveCustom(customModels)
+        
+        // The model in use was deleted: fall back to the default, same as AIModelSectionView
+        if deletedIdentifiers.contains(selectedModel.identifier) {
+            selectModel(.gemini25FlashLite)
+        }
     }
 }
 
