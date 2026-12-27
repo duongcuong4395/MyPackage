@@ -9,6 +9,7 @@ public struct MarkdownTypewriterView: View {
     
     @StateObject private var engine: CachedTypewriterEngine
     @State private var lastSectionCount: Int = 0
+    @State private var lastScrollLength: Int = 0
     
     private let parser = MarkdownParser()
     private let renderer: SectionRenderer
@@ -73,9 +74,10 @@ public struct MarkdownTypewriterView: View {
                     
                     // Only scroll when:
                     // - Section count changes (new paragraph/header/etc)
-                    // - Every 30 characters (for long paragraphs)
-                    if sections.count != lastSectionCount || newValue.count % 100 == 0 {
+                    // - Every 100 characters (for long paragraphs)
+                    if sections.count != lastSectionCount || abs(newValue.count - lastScrollLength) >= 100 {
                         lastSectionCount = sections.count
+                        lastScrollLength = newValue.count
                         
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             withAnimation(.easeOut(duration: 0.2)) {
@@ -86,16 +88,13 @@ public struct MarkdownTypewriterView: View {
                 }
             }
             .onChange(of: text) { _, newValue in
-                isTypingComplete = false
-                engine.updateSource(newValue)
+                show(newValue)
             }
             .onChange(of: configuration.typingSpeed) { _, newSpeed in
                 engine.setSpeed(newSpeed)
             }
             .onAppear {
-                engine.updateSource(text)
-                
-                isTypingComplete = false
+                show(text)
                 
                 //engine.setSpeed(configuration.typingSpeed)
                 engine.onTypewritingComplete = {
@@ -103,6 +102,14 @@ public struct MarkdownTypewriterView: View {
                 }
             }
         }
+    }
+    
+    private func show(_ newText: String) {
+        engine.updateSource(newText)
+        if !configuration.enableTyping {
+            engine.skipToEnd()
+        }
+        isTypingComplete = !configuration.enableTyping
     }
 }
 

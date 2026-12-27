@@ -35,6 +35,8 @@ public struct MarkdownConfiguration: Sendable {
     public var typingSpeed: TypingSpeed
     public var showIndicators: Bool
     public var enableAutoScroll: Bool
+    /// Set to `false` to show the whole text at once, without the typewriter effect
+    public var enableTyping: Bool
     //public var enableScrollView: Bool
     public var theme: MarkdownTheme
     
@@ -42,12 +44,14 @@ public struct MarkdownConfiguration: Sendable {
         typingSpeed: TypingSpeed = .fast,
         showIndicators: Bool = false,
         enableAutoScroll: Bool = true,
+        enableTyping: Bool = true,
         //enableScrollView: Bool = true,
         theme: MarkdownTheme = .default
     ) {
         self.typingSpeed = typingSpeed
         self.showIndicators = showIndicators
         self.enableAutoScroll = enableAutoScroll
+        self.enableTyping = enableTyping
         //self.enableScrollView = enableScrollView
         self.theme = theme
     }

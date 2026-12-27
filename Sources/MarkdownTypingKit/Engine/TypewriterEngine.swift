@@ -12,6 +12,10 @@ class TypewriterEngine: ObservableObject {
     private var currentIndex: String.Index
     nonisolated(unsafe) private var timer: Timer?
     private var typingSpeed: TypingSpeed
+    private var lastTick: Date = .distantPast
+    
+    /// Each step re-renders the text, so stepping more often than this only makes typing slower
+    private static let minimumStepInterval: TimeInterval = 1.0 / 30
     
     
     var onTypewritingComplete: (() -> Void)?
@@ -91,18 +95,20 @@ class TypewriterEngine: ObservableObject {
         }
         
         isTypewriting = true
+        lastTick = Date()
         
         timer = Timer.scheduledTimer(
-            withTimeInterval: typingSpeed.rawValue,
+            withTimeInterval: max(typingSpeed.rawValue, Self.minimumStepInterval),
             repeats: true) { [weak self] _ in
             
                 Task { @MainActor in
-                self?.typeNextCharacter()
+                self?.typeNextCharacters()
             }
         }
     }
     
-    private func typeNextCharacter() {
+    /// Type as many characters as the elapsed time allows, so slow rendering does not slow typing down
+    private func typeNextCharacters() {
         guard currentIndex < sourceText.endIndex else {
             stop()
             
@@ -110,7 +116,15 @@ class TypewriterEngine: ObservableObject {
             return
         }
         
-        let nextIndex = sourceText.index(after: currentIndex)
+        let speed = typingSpeed.rawValue
+        // Timers can fire slightly early, so round instead of truncating
+        let count = Int((Date().timeIntervalSince(lastTick) / speed).rounded())
+        guard count > 0 else { return }
+        // Advance by the time actually typed, so rounding does not add up
+        lastTick += Double(count) * speed
+        
+        let nextIndex = sourceText.index(currentIndex, offsetBy: count, limitedBy: sourceText.endIndex)
+            ?? sourceText.endIndex
         displayedText = String(sourceText[..<nextIndex])
         currentIndex = nextIndex
     }
