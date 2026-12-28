@@ -50,12 +50,12 @@ open class BaseRouter<Route: Hashable>: Router, ObservableObject {
         routeStack.append(route)
     }
     
+    // Shortening `path` also shortens `routeStack`, through `syncRouteStack(with:)`.
+    // Do not remove from `routeStack` again after removing from `path`.
+    
     public func pop() {
         if !path.isEmpty {
             path.removeLast()
-            if !routeStack.isEmpty {
-                routeStack.removeLast()
-            }
         }
     }
     
@@ -67,9 +67,6 @@ open class BaseRouter<Route: Hashable>: Router, ObservableObject {
     public func replace(with route: Route) {
         if !path.isEmpty {
             path.removeLast()
-            if !routeStack.isEmpty {
-                routeStack.removeLast()
-            }
         }
         path.append(route)
         routeStack.append(route)
@@ -102,10 +99,7 @@ open class BaseRouter<Route: Hashable>: Router, ObservableObject {
         let routesToPop = routeStack.count - index - 1
         
         if routesToPop > 0 {
-            // Pop from path
             path.removeLast(routesToPop)
-            // Update routeStack
-            routeStack.removeLast(routesToPop)
         }
     }
     
@@ -181,7 +175,7 @@ open class BaseRouter<Route: Hashable>: Router, ObservableObject {
     }
     
     private func syncRouteStack(with path: NavigationPath) {
-        // If path count is less than routeStack, user used native back button
+        // Path got shorter: pop, replace, navigateToExisting or the native back button
         let pathCount = path.count
         let stackCount = routeStack.count
         
