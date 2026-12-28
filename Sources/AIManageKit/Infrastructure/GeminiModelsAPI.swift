@@ -48,17 +48,13 @@ struct GeminiModelsAPI: Sendable {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
-        } catch let error as URLError {
-            switch error.code {
-            case .cancelled: throw AIError.cancelled
-            case .timedOut: throw AIError.timeout
-            default: throw AIError.networkError(error.localizedDescription)
-            }
+        } catch {
+            throw GeminiFailure(transportError: error).error
         }
         
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard statusCode == 200 else {
-            throw Self.error(statusCode: statusCode, data: data)
+            throw GeminiFailure(statusCode: statusCode, body: data).error
         }
         
         do {
@@ -66,20 +62,6 @@ struct GeminiModelsAPI: Sendable {
         } catch {
             throw AIError.requestFailed("Unexpected models response")
         }
-    }
-    
-    private static func error(statusCode: Int, data: Data) -> AIError {
-        let body = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
-        // An invalid key comes back as 400 with reason API_KEY_INVALID, not always 401
-        let hasInvalidKeyReason = body?.details?.contains { $0.reason == "API_KEY_INVALID" } ?? false
-        
-        if hasInvalidKeyReason || statusCode == 401 || statusCode == 403 {
-            return .invalidAPIKey
-        }
-        if statusCode == 429 {
-            return .rateLimitExceeded
-        }
-        return .requestFailed(body?.message ?? "HTTP \(statusCode)")
     }
 }
 
@@ -121,14 +103,5 @@ extension GeminiModelsAPI {
                 description: description == displayName ? nil : description
             )
         }
-    }
-    
-    struct ErrorBody: Decodable {
-        struct Detail: Decodable { let reason: String? }
-        struct Content: Decodable {
-            let message: String?
-            let details: [Detail]?
-        }
-        let error: Content
     }
 }

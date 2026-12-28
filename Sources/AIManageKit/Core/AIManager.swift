@@ -212,7 +212,7 @@ public final class AIManager: @unchecked Sendable {
         let stream = service.sendStreamingRequest(request, apiKey: apiKey)
         
         return AsyncThrowingStream { continuation in
-            Task {
+            let task = Task {
                 do {
                     for try await chunk in stream {
                         continuation.yield(chunk)
@@ -226,6 +226,8 @@ public final class AIManager: @unchecked Sendable {
                     setLoading(false)
                 }
             }
+            // Closing the screen ends the reader; pass that on so the request stops too
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
     

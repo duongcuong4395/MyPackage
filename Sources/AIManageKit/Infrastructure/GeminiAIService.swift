@@ -8,15 +8,12 @@
 import Foundation
 @preconcurrency import GoogleGenerativeAI
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 @available(iOS 15.0, *)
 // MARK: - Gemini AI Service Implementation
 public actor GeminiAIService: AIServiceProtocol {
     private let configuration: AIConfiguration
     private let retryStrategy: RetryStrategy
+    private let contentAPI = GeminiContentAPI()
     
     public init(
         configuration: AIConfiguration = .default,
@@ -28,93 +25,43 @@ public actor GeminiAIService: AIServiceProtocol {
     
     // MARK: - Send Request
     public func sendRequest(_ request: AIRequest, apiKey: String) async throws -> AIResponse {
-        let model = createModel(apiKey: apiKey, config: request.configuration)
-        
+        let contentAPI = contentAPI
         var attempt = 0
-        var lastError: Error?
         
         while retryStrategy.shouldRetry(attempt: attempt) {
             do {
-                let result: GenerateContentResponse
-                
-                if let imageData = request.image {
-                    #if canImport(UIKit)
-                    guard let image = UIImage(data: imageData) else {
-                        throw AIError.requestFailed("Invalid image data")
-                    }
-                    result = try await withTimeout(seconds: request.configuration.timeout) {
-                        try await model.generateContent(request.prompt, image)
-                    }
-                    #else
-                    throw AIError.requestFailed("Image processing not supported on this platform")
-                    #endif
-                } else {
-                    result = try await withTimeout(seconds: request.configuration.timeout) {
-                        try await model.generateContent(request.prompt)
-                    }
+                return try await withTimeout(seconds: request.configuration.timeout) {
+                    try await contentAPI.generate(request, apiKey: apiKey)
                 }
-                
-                guard let text = result.text else {
-                    throw AIError.requestFailed("Empty response")
-                }
-                
-                return AIResponse(
-                    text: text,
-                    tokenCount: nil,
-                    finishReason: mapFinishReason(result)
-                )
-                
-            } catch let error as AIError {
-                throw error
-            } catch {
-                lastError = error
+            } catch let failure as GeminiFailure {
                 attempt += 1
                 
-                if retryStrategy.shouldRetry(attempt: attempt) {
-                    await retryStrategy.delay(for: attempt)
-                } else {
-                    throw mapError(error)
+                // Asking again only helps when the failure may pass, and uses up quota when it does not
+                guard failure.isTemporary, retryStrategy.shouldRetry(attempt: attempt) else {
+                    throw failure.error
                 }
+                await retryStrategy.delay(for: attempt)
+            } catch {
+                throw mapError(error)
             }
         }
         
-        throw lastError.map(mapError) ?? AIError.unknown("Request failed after retries")
+        throw AIError.unknown("Request failed after retries")
     }
     
     // MARK: - Streaming Request
+    /// The request stops when the reader stops: cancel the reading task or drop the stream.
     nonisolated public func sendStreamingRequest(_ request: AIRequest, apiKey: String) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let task = Task {
                 do {
-                    let model = await self.createModel(apiKey: apiKey, config: request.configuration)
-                    
-                    let stream: AsyncThrowingStream<GenerateContentResponse, Error>
-                    
-                    if let imageData = request.image {
-                        #if canImport(UIKit)
-                        guard let image = UIImage(data: imageData) else {
-                            throw AIError.requestFailed("Invalid image data")
-                        }
-                        stream = model.generateContentStream(request.prompt, image)
-                        #else
-                        throw AIError.requestFailed("Image processing not supported")
-                        #endif
-                    } else {
-                        stream = model.generateContentStream(request.prompt)
-                    }
-                    
-                    for try await chunk in stream {
-                        if let text = chunk.text {
-                            continuation.yield(text)
-                        }
-                    }
-                    
+                    try await contentAPI.stream(request, apiKey: apiKey) { continuation.yield($0) }
                     continuation.finish()
-                    
                 } catch {
-                    continuation.finish(throwing: await self.mapError(error))
+                    continuation.finish(throwing: mapError(error))
                 }
             }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
     
@@ -135,7 +82,7 @@ public actor GeminiAIService: AIServiceProtocol {
     
     // MARK: - Count Tokens
     public func countTokens(_ prompt: String, apiKey: String) async throws -> Int {
-        let model = createModel(apiKey: apiKey, config: configuration)
+        let model = GenerativeModel(name: configuration.model.identifier, apiKey: apiKey)
         let response = try await model.countTokens(prompt)
         return response.totalTokens
     }
@@ -146,81 +93,9 @@ public actor GeminiAIService: AIServiceProtocol {
     }
     
     // MARK: - Private Helpers
-    private func createModel(apiKey: String, config: AIConfiguration) -> GenerativeModel {
-        GenerativeModel(
-            name: config.model.identifier,
-            apiKey: apiKey,
-            generationConfig: GenerationConfig(
-                temperature: config.temperature,
-                topP: config.topP,
-                topK: config.topK,
-                maxOutputTokens: config.maxOutputTokens,
-                responseMIMEType: "text/plain"
-            ),
-            safetySettings: config.safetySettings.map { setting in
-                SafetySetting(
-                    harmCategory: mapSafetyCategory(setting.category),
-                    threshold: mapSafetyThreshold(setting.threshold)
-                )
-            }
-        )
-    }
-    
-    private func mapSafetyCategory(_ category: AISafetySetting.SafetyCategory) -> SafetySetting.HarmCategory {
-        switch category {
-        case .harassment: return .harassment
-        case .hateSpeech: return .hateSpeech
-        case .sexuallyExplicit: return .sexuallyExplicit
-        case .dangerousContent: return .dangerousContent
-        }
-    }
-    
-    // HarmBlockThreshold
-    private func mapSafetyThreshold(_ threshold: AISafetySetting.SafetyThreshold) ->  SafetySetting.BlockThreshold {
-        switch threshold {
-        case .blockNone: return .blockNone
-        case .blockLowAndAbove: return .blockLowAndAbove
-        case .blockMediumAndAbove: return .blockMediumAndAbove
-        case .blockHighOnly: return .blockOnlyHigh
-        }
-    }
-    
-    private func mapFinishReason(_ response: GenerateContentResponse) -> AIResponse.FinishReason? {
-        guard let candidate = response.candidates.first else { return nil }
-        
-        switch candidate.finishReason {
-        case .stop: return .stop
-        case .maxTokens: return .maxTokens
-        case .safety: return .safety
-        case .recitation: return .recitation
-        default: return .other
-        }
-    }
-    
-    private func mapError(_ error: Error) -> AIError {
-        if let genError = error as? GenerateContentError {
-            switch genError {
-            case .invalidAPIKey:
-                return .invalidAPIKey
-            case .promptBlocked:
-                return .contentFiltered
-            case .internalError(let underlying):
-                return .requestFailed(underlying.localizedDescription)
-            default:
-                return .requestFailed(genError.localizedDescription)
-            }
-        }
-        
-        if let aiError = error as? AIError {
-            return aiError
-        }
-        
-        let nsError = error as NSError
-        if nsError.code == NSURLErrorTimedOut {
-            return .timeout
-        }
-        
-        return .unknown(error.localizedDescription)
+    nonisolated private func mapError(_ error: Error) -> AIError {
+        if let failure = error as? GeminiFailure { return failure.error }
+        return error as? AIError ?? GeminiFailure(transportError: error).error
     }
     
     nonisolated private func withTimeout<T: Sendable>(
