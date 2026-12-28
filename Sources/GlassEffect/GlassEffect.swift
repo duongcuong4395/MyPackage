@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 
 @available(iOS 15.0, *)
 public struct GlassParameters {
@@ -109,7 +110,6 @@ public struct GlassEffect: ViewModifier {
     @State private var hoverScale: CGFloat = 1.0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var perfMonitor = PerformanceMonitor()
     
     public init(
         cornerRadius: Double = 16,
@@ -443,19 +443,20 @@ public class PerformanceMonitor: ObservableObject {
         case high, medium, low
     }
     
+    /// Cancels itself when the monitor is released, so the registration does not outlive it.
+    private var reduceMotionSubscription: AnyCancellable?
+    
     public init() {
         shouldReduceMotion = UIAccessibility.isReduceMotionEnabled
         deviceTier = detectDeviceTier()
         
-        NotificationCenter.default.addObserver(
-            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.shouldReduceMotion = UIAccessibility.isReduceMotionEnabled
+        reduceMotionSubscription = NotificationCenter.default
+            .publisher(for: UIAccessibility.reduceMotionStatusDidChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.shouldReduceMotion = UIAccessibility.isReduceMotionEnabled
+                }
             }
-        }
     }
     
     private func detectDeviceTier() -> DeviceTier {
